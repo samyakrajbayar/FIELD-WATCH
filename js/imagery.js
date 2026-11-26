@@ -67,29 +67,45 @@ window.IMAGERY = (function () {
 		const days = opts.days || 7;
 		const end = Date.now();
 		const start = end - days * 86400000;
+		const dt = new Date(start).toISOString() + "/" + new Date(end).toISOString();
+		const collections = ["sentinel-2-l2a", "landsat-c2-l2"];
 
-		const body = {
-			collections: ["sentinel-2-l2a", "landsat-c2-l2"],
-			bbox: bbox,
-			datetime: new Date(start).toISOString() + "/" + new Date(end).toISOString(),
-			limit: 60,
-			sortby: [{ field: "datetime", direction: "desc" }]
+		const fetchCollection = async (col) => {
+			const body = {
+				collections: [col],
+				bbox: bbox,
+				datetime: dt,
+				limit: 30,
+				sortby: [{ field: "datetime", direction: "desc" }]
+			};
+			const res = await fetch(SEARCH_URL, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+				signal: opts.signal
+			});
+			if (!res.ok) {
+				return [];
+			}
+			const data = await res.json();
+			return data.features || [];
 		};
 
-		const res = await fetch(SEARCH_URL, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-			signal: opts.signal
-		});
-		if (!res.ok) throw new Error("STAC HTTP " + res.status);
+		const results = await Promise.all(collections.map(fetchCollection));
+		const allFeatures = results.flat();
 
-		const data = await res.json();
-		const scenes = (data.features || [])
+		// Sort all combined features by datetime descending
+		allFeatures.sort((a, b) => {
+			const ta = Date.parse((a.properties && a.properties.datetime) || 0);
+			const tb = Date.parse((b.properties && b.properties.datetime) || 0);
+			return tb - ta;
+		});
+
+		const scenes = allFeatures
 			.map((f) => normalize(f, bbox))
 			.filter(Boolean);
 
-		return { scenes: scenes, bbox: bbox, matched: 0, total: (data.features || []).length };
+		return { scenes: scenes, bbox: bbox, matched: 0, total: allFeatures.length };
 	}
 
 	/* Match a photo to a pass of the same satellite between 10 min before
